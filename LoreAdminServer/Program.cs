@@ -24,12 +24,21 @@ builder.Services.PostConfigure<LoreOptions>(options =>
 {
     options.SigningKeyPath = Resolve(options.SigningKeyPath);
     options.DatabasePath = Resolve(options.DatabasePath);
+    // Only resolve when set - an empty path means "use Application Default Credentials".
+    if (!string.IsNullOrEmpty(options.GcpIam.CredentialsPath))
+    {
+        options.GcpIam.CredentialsPath = Resolve(options.GcpIam.CredentialsPath);
+    }
 });
 
 LoreOptions startupOptions = builder.Configuration.GetSection("Lore").Get<LoreOptions>() ?? new LoreOptions();
 bool oidcEnabled = !string.IsNullOrEmpty(startupOptions.Oidc.ClientId);
 
 builder.Services.AddSingleton<AclEngine>();
+// Registered as both a singleton (so LoreStore/Admin pages can call Resolve directly) and a
+// hosted service (so its IAM-policy poll loop runs) - both resolve to the same instance.
+builder.Services.AddSingleton<GcpIamService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GcpIamService>());
 builder.Services.AddSingleton<LoreStore>();
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddSingleton<SessionStore>();
