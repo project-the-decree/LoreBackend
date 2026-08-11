@@ -33,6 +33,61 @@ namespace LoreBackend.Server
         // Maps OIDC claims to Lore permissions (Horde-style entries + profiles). Evaluated at
         // login and on every server-side permission check.
         public AclConfig Acl { get; set; } = new AclConfig();
+
+        /// <summary>
+        /// GCP IAM-based authorization: grants read/write/admin to OIDC users based on their
+        /// membership + role on a GCP project. When <see cref="GcpIamOptions.ProjectId"/> is
+        /// empty the feature is disabled.
+        /// </summary>
+        public GcpIamOptions GcpIam { get; set; } = new GcpIamOptions();
+    }
+
+    /// <summary>
+    /// Configuration for <see cref="LoreBackend.Auth.GcpIamService"/>: which GCP project to poll
+    /// and how its IAM roles map to Lore permissions.
+    /// </summary>
+    public class GcpIamOptions
+    {
+        /// <summary>
+        /// The GCP project whose IAM policy is polled for membership. An empty value disables
+        /// the feature entirely.
+        /// </summary>
+        public string ProjectId { get; set; } = "";
+
+        /// <summary>
+        /// Path to a service account key file used to authenticate to GCP. When empty, Application
+        /// Default Credentials are used instead (an attached service account on GCP compute, or
+        /// credentials from <c>gcloud auth application-default login</c> locally).
+        /// </summary>
+        public string CredentialsPath { get; set; } = "";
+
+        /// <summary>
+        /// How often, in seconds, to re-poll the project's IAM policy.
+        /// </summary>
+        public int PollIntervalSeconds { get; set; } = 300;
+
+        /// <summary>
+        /// The IAM role lists (full role names, e.g. <c>"roles/viewer"</c>) that grant each
+        /// permission tier. Tiers are hierarchical: admin implies write+read, edit implies
+        /// write+read.
+        /// </summary>
+        public GcpAllowedRoles AllowedRoles { get; set; } = new GcpAllowedRoles();
+    }
+
+    /// <summary>
+    /// The IAM role lists that gate each permission tier. See
+    /// <see cref="LoreBackend.Auth.GcpIamService.Resolve"/> for how they're evaluated.
+    /// </summary>
+    public class GcpAllowedRoles
+    {
+        /// <summary>IAM roles that grant read-only access.</summary>
+        public List<string> ViewRoles { get; set; } = new List<string>();
+
+        /// <summary>IAM roles that grant read + write access.</summary>
+        public List<string> EditRoles { get; set; } = new List<string>();
+
+        /// <summary>IAM roles that grant read + write + admin access (also satisfies the dashboard admin gate).</summary>
+        public List<string> AdminRoles { get; set; } = new List<string>();
     }
 
     public class OidcOptions
