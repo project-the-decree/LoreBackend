@@ -10,6 +10,8 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<!-- IAM policy lookups for GcpIamService (GCP project membership-based authorization). -->
+		<PackageReference Include="Google.Cloud.ResourceManager.V3" Version="2.6.0" />
 		<PackageReference Include="Grpc.AspNetCore" Version="2.71.0" />
 		<PackageReference Include="Grpc.AspNetCore.Server.Reflection" Version="2.71.0" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />

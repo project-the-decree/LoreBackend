@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
+using LoreBackend.Auth;
 using LoreBackend.Database;
 using LoreBackend.Server;
 
@@ -18,11 +19,13 @@ namespace LoreBackend.Pages
 	public class AdminModel : PageModel
 	{
 		readonly LoreStore _store;
+		readonly GcpIamService _gcpIam;
 		readonly LoreOptions _options;
 
-		public AdminModel(LoreStore store, IOptions<LoreOptions> options)
+		public AdminModel(LoreStore store, GcpIamService gcpIam, IOptions<LoreOptions> options)
 		{
 			_store = store;
+			_gcpIam = gcpIam;
 			_options = options.Value;
 		}
 
@@ -194,18 +197,25 @@ namespace LoreBackend.Pages
 		}
 
 		// True if the signed-in OIDC user holds the configured admin claim (type case-insensitive,
-		// value exact - same as the ACL). Unconfigured claim type fails closed.
+		// value exact - same as the ACL), or if their email is bound to one of the configured
+		// GcpIam.AllowedRoles.AdminRoles on the GCP project. Unconfigured claim type fails closed
+		// on the claim check alone.
 		bool IsOidcAdmin()
 		{
 			AclClaim admin = _options.Oidc.AdminClaim;
-			if (string.IsNullOrEmpty(admin.Type))
-			{
-				return false;
-			}
-
-			return User.Claims.Any(c =>
+			bool claimAdmin = !string.IsNullOrEmpty(admin.Type) && User.Claims.Any(c =>
 				string.Equals(c.Type, admin.Type, StringComparison.OrdinalIgnoreCase) &&
 				string.Equals(c.Value, admin.Value, StringComparison.Ordinal));
+
+			if (claimAdmin)
+			{
+				return true;
+			}
+
+			string? email = User.Claims.FirstOrDefault(c => string.Equals(c.Type, "preferred_username", StringComparison.OrdinalIgnoreCase))?.Value
+				?? User.Claims.FirstOrDefault(c => string.Equals(c.Type, "email", StringComparison.OrdinalIgnoreCase))?.Value;
+
+			return _gcpIam.Resolve(email) == GcpIamService.GcpAccessLevel.Admin;
 		}
 
 		// Mutating handlers: read-only (403) in OIDC mode; Basic-auth admin in local mode.

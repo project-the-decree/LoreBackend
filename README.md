@@ -15,6 +15,13 @@ Set under the `Lore` section of `appsettings.json` (defaults shown):
 * `Audiences` (`["localhost", "127.0.0.1"]`): JWT audiences; must include the host clients use to reach
   the lore remote.
 * `CertPath` / `KeyPath` (`certs/server.crt`, `certs/server.key`): TLS certificate for the gRPC endpoint.
+* `GcpIam:ProjectId` (empty = disabled): GCP project to check for IAM-based authorization of
+  OIDC-signed-in users. When set, a user whose email is directly bound to a role listed in
+  `GcpIam:AllowedRoles` on that project is granted the matching permissions - `ViewRoles` → read,
+  `EditRoles` → read+write, `AdminRoles` → read+write+admin (also grants dashboard admin access) -
+  alongside any ACL-based grants. Authenticates via Application Default Credentials, or
+  `GcpIam:CredentialsPath` if set. Polls every `GcpIam:PollIntervalSeconds` (default `300`) and picks
+  up config changes without a restart.
 
 Admin UI default login: `admin` / `admin`.
 

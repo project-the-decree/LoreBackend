@@ -19,11 +19,13 @@ namespace LoreBackend.Database
 
         readonly string _connectionString;
         readonly AclEngine _acl;
+        readonly GcpIamService _gcpIam;
         readonly LoreOptions _options;
 
-        public LoreStore(IOptions<LoreOptions> options, AclEngine acl)
+        public LoreStore(IOptions<LoreOptions> options, AclEngine acl, GcpIamService gcpIam)
         {
             _acl = acl;
+            _gcpIam = gcpIam;
             _options = options.Value;
             _connectionString = new SqliteConnectionStringBuilder { DataSource = options.Value.DatabasePath }.ToString();
             using SqliteConnection connection = Open();
@@ -481,7 +483,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
 
         // Whether a user is an admin. Local users use the DB is_admin flag; OIDC users (those
         // with a stored identity) are admins if their captured claims hold the configured
-        // Oidc.AdminClaim (same gate as the dashboard). The DB flag still wins if set.
+        // Oidc.AdminClaim (same gate as the dashboard), or if their email is bound to one of the
+        // configured GcpIam.AllowedRoles.AdminRoles on the GCP project. The DB flag still wins if set.
         public bool IsAdmin(User user)
         {
             if (user.IsAdmin)
@@ -496,27 +499,42 @@ CREATE TABLE IF NOT EXISTS api_keys (
             }
 
             AclClaim admin = _options.Oidc.AdminClaim;
-            return !string.IsNullOrEmpty(admin.Type) && identity.Claims.Any(c =>
+            bool claimAdmin = !string.IsNullOrEmpty(admin.Type) && identity.Claims.Any(c =>
                 string.Equals(c.Key, admin.Type, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(c.Value, admin.Value, StringComparison.Ordinal));
+
+            return claimAdmin || _gcpIam.Resolve(identity.PreferredUsername) == GcpIamService.GcpAccessLevel.Admin;
         }
 
-        // Whether a user belongs to an org (by slug). OIDC users resolve against the ACL
+        // Org slugs granted via ACL claim rules, plus "*" (all orgs) when the user is a GCP IAM
+        // admin-tier member - matching the full urc-* access they already get from IsAdmin/ResourcesForUser.
+        HashSet<string> ResolveOrgs(OidcIdentity identity)
+        {
+            HashSet<string> orgs = _acl.ResolveOrgs(identity.Claims);
+            if (_gcpIam.Resolve(identity.PreferredUsername) == GcpIamService.GcpAccessLevel.Admin)
+            {
+                orgs.Add("*");
+            }
+
+            return orgs;
+        }
+
+        // Whether a user belongs to an org (by slug). OIDC users resolve against the ACL and GCP IAM
         // ("*" = all orgs); local users use their DB memberships (user_orgs).
         public bool IsInOrg(User user, string orgSlug)
         {
             OidcIdentity? identity = GetIdentity(user.Username);
             if (identity != null)
             {
-                HashSet<string> orgs = _acl.ResolveOrgs(identity.Claims);
+                HashSet<string> orgs = ResolveOrgs(identity);
                 return orgs.Contains("*") || orgs.Contains(orgSlug);
             }
 
             return user.Orgs.Any(o => string.Equals(o.Slug, orgSlug, StringComparison.OrdinalIgnoreCase));
         }
 
-        // The user's org slugs (for display / "all orgs" checks). Local: DB memberships. OIDC: ACL-resolved slugs, with "*" expanded
-        // to every known org (or kept as "*" if none defined).
+        // The user's org slugs (for display / "all orgs" checks). Local: DB memberships. OIDC: ACL/GCP-resolved
+        // slugs, with "*" expanded to every known org (or kept as "*" if none defined).
         public List<string> UserOrgSlugs(User user)
         {
             OidcIdentity? identity = GetIdentity(user.Username);
@@ -525,7 +543,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
                 return user.Orgs.Select(o => o.Slug).ToList();
             }
 
-            HashSet<string> orgs = _acl.ResolveOrgs(identity.Claims);
+            HashSet<string> orgs = ResolveOrgs(identity);
             if (!orgs.Contains("*"))
             {
                 return orgs.ToList();
@@ -550,7 +568,15 @@ CREATE TABLE IF NOT EXISTS api_keys (
             {
                 // Explicit ACL resource grants, plus the repos the user created in org they have access to
                 List<ResourceGrant> grants = _acl.Resolve(identity.Claims);
-                grants.AddRange(CreatedRepoGrants(user.Id, _acl.ResolveOrgs(identity.Claims)));
+                grants.AddRange(CreatedRepoGrants(user.Id, ResolveOrgs(identity)));
+
+                // GCP IAM project membership grants permissions project-wide (urc-*), per the resolved tier.
+                string[] gcpPerms = GcpIamService.ToPermissions(_gcpIam.Resolve(identity.PreferredUsername));
+                if (gcpPerms.Length > 0)
+                {
+                    grants.Add(new ResourceGrant("urc-*", gcpPerms));
+                }
+
                 return MergeGrants(grants);
             }
 
